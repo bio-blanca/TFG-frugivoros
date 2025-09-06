@@ -4,23 +4,418 @@ format: html
 editor: visual
 ---
 
-## Quarto
-
-Quarto enables you to weave together content and executable code into a finished document. To learn more about Quarto see <https://quarto.org>.
-
-## Running Code
-
-When you click the **Render** button a document will be generated that includes both content and the output of embedded code. You can embed code like this:
+Libraries
 
 ```{r}
-1 + 1
+library(dplyr)
+library(stringr)
+library(tidyr)
+library(bipartite)
+library(ggplot2)
+library(tidyverse)
+library(lubridate)
+library(av)
+library(viridis)
+
+#For activity
+library(activity)
+library(camtrapR)
+library(overlap)
+library(astroFns)
 ```
 
-You can add options to executable code like this
+# PRELIMINARY ANALYSIS AND FIGURES
+
+## 1. Load data
 
 ```{r}
-#| echo: false
-2 * 2
+fig_data <- read.csv ("C:/Users/bcins/Documents/Copia seguridad/TFG_Frigivoros/TFG_Data.csv")
+
 ```
 
-The `echo: false` option disables the printing of code (only output is displayed).
+```{r}
+getwd()
+```
+
+```{r}
+species <- fig_data %>%
+     filter(SpeciesType == "Mammal")
+
+species <- unique(AnimalSpecies$Sp1)
+color_palette <- viridis(length(species))  # Adjust the colors as needed
+
+```
+
+```{r}
+# Read the CSV file
+data <- read.csv("TFG_Data.csv")  
+head(data)      # Show first 6 rows
+str(data)       # Show structure of the data
+
+```
+
+```{r}
+num_species <- length(unique(data$AnimalSpecies))
+print(num_species)
+unique_species <- unique(data$AnimalSpecies)
+print(unique_species)
+```
+
+**Se va a realizar una clasificación funcional**: una especie se considera frugívora **porque se le ha observado comiendo frutos de *Ficus* en el estudio. Es decir se considerará frugivoro cuando la especie aparec al menos en un vídeo alimentandose de los frutos.**
+
+```{r}
+library(dplyr)
+
+# PASO 1: Identificar qué especies han comido al menos un fruto (NumFruitEaten > 0)
+especies_frugivoras <- TFG_Data %>%
+  group_by(AnimalSpecies) %>%
+  summarise(
+    consumo = any(NumFruitEaten > 0, na.rm = TRUE),  # TRUE si comió al menos una vez
+    .groups = "drop"  # buenas prácticas: evitar mensajes de advertencia
+  ) %>%
+  filter(consumo == TRUE) %>%
+  pull(AnimalSpecies)
+
+# PASO 2: Crear un NUEVO data.frame llamado 'data_frugivoros' (copia + nueva columna)
+data_frugivoros <- TFG_Data %>%
+  mutate(
+    diet_type = ifelse(
+      AnimalSpecies %in% especies_frugivoras,   # test (condición)
+      "Frugívoro",                              # yes
+      "No frugívoro"                            # no
+    )
+  )
+```
+
+Visualización
+
+```{r}
+head(data_frugivoros)
+
+```
+
+```{r}
+
+# Ver conteo por tipo dietético
+table(data_frugivoros$diet_type)
+
+# Ver clasificación por especie
+distinct(data_frugivoros, AnimalSpecies, diet_type) %>%
+  arrange(diet_type)
+```
+
+Resumen del número de especies distintas clasificadas como frugívoras y no frugivoras
+
+```{r}
+library(dplyr)
+
+# Conteo de especies únicas por categoría dietética
+resumen_especies <- data_frugivoros %>%
+  distinct(AnimalSpecies, diet_type) %>%  # Una fila por especie
+  count(diet_type, sort = TRUE)
+
+# Mostrar resultado
+print(resumen_especies)
+```
+
+Ahora trabajaremos con esta nueva base de datos utilizando para el análisis unicamente las 11 especies que se han clasificado como frugívoras,
+
+Vamos a empezar cuantificando el número de frutos que cada especies de frugívoro ha consumido
+
+```{r}
+library(dplyr)
+library(ggplot2)
+library(ggtext)
+
+# Preparar datos 
+datos_grafico <- data_frugivoros %>%
+  filter(diet_type == "Frugívoro") %>%
+  group_by(AnimalSpecies) %>%
+  summarise(total_frutos = sum(NumFruitEaten, na.rm = TRUE), .groups = "drop") %>%
+  mutate(AnimalSpecies = paste0("<em>", AnimalSpecies, "</em>")) %>%
+  arrange(desc(total_frutos))
+
+# Gráfico
+grafico <- ggplot(datos_grafico, aes(x = reorder(AnimalSpecies, total_frutos), y = total_frutos)) +
+  geom_col(fill = "steelblue") +
+  coord_flip() +
+  labs(
+    title = "Suma total de frutos consumidos por especie frugívora",
+    x = "Especie",
+    y = "Total de frutos consumidos"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.y = element_markdown(size = 11),
+    plot.title = element_text(size = 14)
+  )
+
+print(grafico)
+```
+
+Vamos a realizar el análisis de interacciones basado en el que realizó Pablo
+
+```{r}
+#Cargar las librerias recomendadas
+
+library(dplyr)
+library(stringr)
+library(tidyr)
+library(bipartite)
+library(ggplot2)
+library(tidyverse)
+library(lubridate)
+library(av)
+library(viridis)
+
+#For activity
+library(activity)
+library(camtrapR)
+library(overlap)
+library(astroFns)
+
+frugivoros <- data_frugivoros %>%
+     filter(diet_type == "Frugívoro")
+
+mat <-  xtabs(~PlantSpecies + AnimalSpecies, frugivoros)
+
+# WEB
+# Define the species and color palette
+species <- unique(frugivoros$AnimalSpecies)
+color_palette <- viridis(length(species))  # Adjust the colors as needed
+
+# Create a named vector to map species to colors
+species_color_mapping <- setNames(color_palette, species)
+
+# Sort species names alphabetically
+sorted_species <- sort(colnames(mat))
+
+# Rearrange the rows and columns of the bipartite matrix
+sorted_mat <- mat[, sorted_species]
+
+# Create the plot using Plotweb, bipartite network visualization tool
+plotweb(sorted_mat,
+        method = "normal", 
+  col.high = color_palette,
+  col.interaction = color_palette,
+  text.rot = 90,
+  col.low = "grey90",
+  bor.col.interaction = color_palette)
+```
+
+Vamos a añadir una columna con los nombres comunes de las especies de frugívoros
+
+```{r}
+
+# añadir los nombres comunes
+nombres_comunes <- c(
+  "Cebus imitator"           = "Mono carablanca",
+  "Dasyprocta punctata"      = "Aguti",
+  "Odocoileus virginianus"   = "Venado colablanca" ,
+  "Ateles geoffroyi"         = "Mono colorado",
+  "Tapirus bairdii"          = "Danta",
+  "Chiroptera sp."           = "Murciélago frugívoro" ,
+  "Alouatta palliata"        = "Mono congo",
+  "Small Rodentia"           = "Roedor pequeño" ,
+  "Nasua narica"             = "Pizote",
+  "Potos flavus"             = "Martilla",
+  "Didelphimorphia sp."       = "Zarigüeyas"
+)
+
+library(dplyr)
+
+# Crear nuevo objeto: solo especies frugívoras + nombre común
+frugivoros <- data_frugivoros %>%
+  filter(diet_type == "Frugívoro") %>%                    # Solo frugívoros
+  mutate(
+    NombreComun = unname(nombres_comunes[AnimalSpecies]), # Añadir nombre común
+    ) %>%
+  # Opcional: reordenar columnas para que sea más claro
+  select(
+    Date,
+    Time,
+    CameraPlacement,
+    PlantSpecies,
+    AnimalSpecies,
+    NombreComun,
+    NumFruitEaten,
+    InvestBehaviorsVisible,
+    everything() ) # resto de columnas
+  
+
+
+```
+
+Visualizar
+
+```{r}
+# Ver primeras filas
+head(frugivoros)
+
+# Ver columnas incluidas
+names(frugivoros)
+
+
+
+# Conteo de especies únicas
+n_distinct(frugivoros$AnimalSpecies)
+```
+
+Guardar esta nueva base de datos en formato csv
+
+```{r}
+write.csv(frugivoros, "datos_filtrados.csv", 
+          row.names = FALSE, 
+          fileEncoding = "UTF-8")
+```
+
+Ahora vamos a añadir tambien los nombres cientificos de los Ficus
+
+```{r}
+# Diccionario: código → nombre científico en cursiva (con HTML)
+nombres_ficus_cientificos <- c(
+  "FCOT" = "<em>Ficus cotinifolia</em>",
+  "FHON" = "<em>Ficus hondurensis</em>",
+  "FMOR" = "<em>Ficus morazaniana</em>",
+  "FOBT" = "<em>Ficus obtusifolia</em>",
+  "FOVA" = "<em>Ficus ovalis</em>"
+)
+
+library(dplyr)
+
+frugivoros <- frugivoros %>%
+  mutate(
+    ficus_cientifico = unname(nombres_ficus_cientificos[PlantSpecies]),
+  )
+
+# Ver todas las combinaciones únicas
+distinct(frugivoros, PlantSpecies, ficus_cientifico) %>%
+  print()
+```
+
+ELIMINAR ESTA PARTE, YA NO ES NECESARIA
+
+```{r}
+library(dplyr)
+
+# Modificar la tabla_1 para quitar la cursiva (etiquetas <em>)
+tabla_1 <- tabla_1 %>%
+  mutate(
+    # Quitar <em> y </em> de "Especies Ficus"
+    `Especie Ficus` = gsub("<em>|</em>", "", `Especie Ficus`),
+    
+    # Quitar <em> y </em> de "Frugívoro"
+    Frugívoro = gsub("<em>|</em>", "", Frugívoro)
+  )
+
+# Ver todas las combinaciones únicas
+distinct(frugivoros, AnimalSpecies, AnimalSpecies_cursiva) %>%
+  print()
+
+
+```
+
+Ahora vamos a crear la tabla resumen con toda la información
+
+```{r}
+resumen_tabla1 <- tabla_1 %>%
+  mutate(
+    # Asegurar tipos correctos
+    InvestBehaviorsVisible = as.logical(InvestBehaviorsVisible),
+    NumFruitEaten = as.numeric(NumFruitEaten)
+  ) %>%
+  # Agrupar por árbol y especie animal
+  group_by(`Código`, `Especie Ficus` Frugívoro, Nombre común, Consumo, Otras interacciones, No interacción) %>%
+  summarise(
+    Consumo = sum(NumFruitEaten, na.rm = TRUE),
+    `Otras interacciones` = sum(InvestBehaviorsVisible == TRUE, na.rm = TRUE),
+    `No Interacción` = sum(NumFruitEaten == 0 & InvestBehaviorsVisible == FALSE, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  # Renombrar para claridad
+  rename(
+    `Código` = PlantSpecies,
+    `Especie Ficus` = ficus_cientifico,
+    `Frugívoro` = AnimalSpecies_cursiva,
+    `Nombre común` = NombreComun
+  ) %>%
+  # Ordenar por árbol y consumo
+  arrange(`Código`, desc(Consumo))
+
+# Mostrar la tabla
+print(tabla_1, n = 30)
+```
+
+```{r}
+# Ajusta las opciones para mostrar todas las filas y columnas
+options(width = 1000)  # Aumenta el ancho
+options(max.print = 10000)  # Permite imprimir muchas filas
+
+# Muestra la tabla completa
+print(tabla_1)
+```
+
+Vamos a guardar la tabla como una imagen para añadira al documento que estamos creando.
+
+```{r}
+library(flextable)
+library(dplyr)
+
+ft <- flextable(tabla_1) %>%
+  # Aplicar cursiva a la columna "Especies Ficus"
+  compose(
+    j = "Especie Ficus",  
+    value = as_paragraph(
+      as_chunk( Especie Ficus, italic = TRUE)  # sin comillas, y usa 'italic = TRUE'
+    )
+  ) %>%
+  # Aplicar cursiva a la columna "Frugívoro"
+  compose(
+    j = "Frugívoro",
+    value = as_paragraph(
+      as_chunk(Frugívoro, italic = TRUE)
+    )
+  ) %>%
+  # Estilo
+  theme_vanilla() %>%
+  fontsize(size = 10, part = "all") %>%
+  set_caption("Interacciones frugívoras por especie de Ficus")
+```
+
+Y ahora la voy a guardar
+
+```{r}
+# Opción 1: Guardar como PNG (usa webshot)
+# install.packages("webshot")
+# webshot::install_phantomjs()  # Solo la primera vez
+
+save_as_image(ft, path = "tabla_1.png", screenshot = TRUE)
+```
+
+Voy a hacer un gráfico para representar Tabla_1
+
+```{}
+```
+
+```{r}
+names(tabla_1)
+```
+
+```{r}
+library(dplyr)
+library(ggplot2)
+library(forcats)
+
+# Convertir a formato largo
+tabla_1_larga <- tabla_1 %>%
+  pivot_longer(
+    cols = c(Consumo, `Otras interacciones`, `No Interacción`),
+    names_to = "Tipo_Interaccion",
+    values_to = "Frecuencia"
+  ) %>%
+  # Ordenar factores para mejor visualización
+  mutate(
+    `Especies Ficus` = fct_rev(fct_infreq(`Especies Ficus`)),  # ordenar por frecuencia
+    Frugívoro = fct_rev(fct_infreq(Frugívoro))                  # frugívoros más activos abajo
+  )
+```
